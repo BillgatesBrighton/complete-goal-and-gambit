@@ -306,7 +306,7 @@
             '<p style="margin:0 0 16px;color:#d5d0c2">Review these account and wallet reminders. Acknowledging this guide does not confirm app installation, notification permission, or wallet funding.</p>' +
             '<div style="display:grid;gap:12px">' +
             '<article style="padding:14px;border:1px solid #343331;border-radius:12px;background:#171819"><h2 style="margin:0 0 6px;color:#f0cb4c;font-size:18px">Match notifications</h2><p style="margin:0">Manage match alerts and review recent delivery activity under Notification Settings.</p></article>' +
-            '<article style="padding:14px;border:1px solid #343331;border-radius:12px;background:#171819"><h2 style="margin:0 0 6px;color:#f0cb4c;font-size:18px">GOAL$GAMBIT Player App</h2><p style="margin:0 0 10px">Download the Android Player App to continue. Match notifications are optional.</p><a href="../downloads/goal-gambit-player-v1.3.2.apk" download="GOAL-GAMBIT-Player-v1.3.2.apk" style="display:inline-block;padding:10px 14px;border:1px solid #dfb82f;border-radius:9px;color:#f0cb4c;font-weight:800;text-decoration:none">Download Player App · v1.3.2</a></article>' +
+            '<article style="padding:14px;border:1px solid #343331;border-radius:12px;background:#171819"><h2 style="margin:0 0 6px;color:#f0cb4c;font-size:18px">GOAL$GAMBIT Companion</h2><p style="margin:0 0 10px">Get optional match notifications and quick room-code replies. Gameplay remains on this website.</p><a href="../downloads/goal-gambit-companion.apk" download="GOAL-GAMBIT-Companion.apk" style="display:inline-block;padding:10px 14px;border:1px solid #dfb82f;border-radius:9px;color:#f0cb4c;font-weight:800;text-decoration:none">Download Companion App</a></article>' +
             '<article style="padding:14px;border:1px solid #343331;border-radius:12px;background:#171819"><h2 style="margin:0 0 6px;color:#f0cb4c;font-size:18px">Wallet and competitions</h2><p style="margin:0 0 10px">Wait until deposits are confirmed and visible as available balance. Pending deposits and funds locked in another match are not available entry funds. Review the entry fee and prize rules, never pay an administrator personally, and only deposit what you can afford to lose.</p><a href="wallet.html" style="display:inline-block;padding:10px 14px;border:1px solid #dfb82f;border-radius:9px;color:#f0cb4c;font-weight:800;text-decoration:none">Open Wallet</a></article>' +
             '<p style="margin:0;color:#d5d0c2">Once setup is complete, follow the instructions in each match or competition and submit results honestly.</p>' +
             '<label style="display:flex;align-items:flex-start;gap:10px;padding:12px 0;color:#f5f1e4"><input id="gg-welcome-read" type="checkbox" style="width:20px;height:20px;flex:none;margin-top:2px">I have read this setup guide and understand that acknowledging it does not confirm app installation, notification permission, or wallet funding.</label>' +
@@ -360,12 +360,12 @@
         banner.setAttribute("role", "status");
         banner.style.cssText = "box-sizing:border-box;padding:12px 16px;border:1px solid #80671e;border-radius:10px;background:#171307;color:#f5e9bd;margin:12px auto;max-width:1100px;font:14px/1.5 Arial,sans-serif";
         var message = document.createElement("span");
-        message.textContent = "Get the GOAL$GAMBIT Android Player App. Match notifications are optional.";
+        message.textContent = "Get the GOAL$GAMBIT Companion app for optional match notifications and quick room-code replies. Gameplay stays on this website.";
         banner.appendChild(message);
         var download = document.createElement("a");
-        download.href = "../downloads/goal-gambit-player-v1.3.2.apk";
-        download.download = "GOAL-GAMBIT-Player-v1.3.2.apk";
-        download.textContent = " Download Player App · v1.3.2";
+        download.href = "../downloads/goal-gambit-companion.apk";
+        download.download = "GOAL-GAMBIT-Companion.apk";
+        download.textContent = " Download Companion App";
         download.style.cssText = "display:inline-block;margin-left:8px;color:#f5d45a;font-weight:800";
         banner.appendChild(download);
         document.body.insertBefore(banner, document.body.firstChild);

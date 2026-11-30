@@ -88,7 +88,7 @@
             }
         });
 
-        var androidDownload = actions.querySelector('a[href*="goal-gambit-player-"]');
+        var androidDownload = actions.querySelector('a[href*="goal-gambit-companion.apk"]');
         if (androidDownload) androidDownload.insertAdjacentElement("afterend", installButton);
         else actions.appendChild(installButton);
 

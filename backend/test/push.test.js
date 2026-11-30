@@ -201,18 +201,20 @@ test("match workflow, chat, and wallet page scripts parse", () => {
     }
 });
 
-test("website guidance downloads the current Player App and keeps notifications optional", () => {
+test("website guidance links to the Companion app and keeps notifications optional", () => {
     const apiSource = fs.readFileSync(path.join(__dirname, "..", "..", "frontend", "js", "api.js"), "utf8");
     const homePage = fs.readFileSync(path.join(__dirname, "..", "..", "frontend", "pages", "index.html"), "utf8");
     const notificationPage = fs.readFileSync(path.join(__dirname, "..", "..", "frontend", "pages", "notification-settings.html"), "utf8");
     assert.doesNotMatch(apiSource, /PUBLIC_COMPANION_DOWNLOAD_URL|ANDROID_COMPANION_DOWNLOAD_URL/);
-    assert.match(apiSource, /Download Player App · v1\.3\.2/);
-    assert.match(apiSource, /Match notifications are optional/);
+    assert.match(apiSource, /Download Companion App/);
+    assert.match(apiSource, /Gameplay remains on this website/);
+    assert.doesNotMatch(apiSource, /goal-gambit-player|Player App/);
     for (const page of [homePage, notificationPage]) {
-        assert.match(page, /goal-gambit-player-v1\.3\.2\.apk/);
-        assert.match(page, /GOAL-GAMBIT-Player-v1\.3\.2\.apk/);
+        assert.match(page, /goal-gambit-companion\.apk/);
+        assert.match(page, /GOAL-GAMBIT-Companion\.apk/);
+        assert.doesNotMatch(page, /goal-gambit-player|Player App/);
     }
-    assert.match(homePage, /native Android player app version 1\.3\.2/);
+    assert.match(homePage, /Download Companion App/);
 });
 
 test("Android sender alert offers inline code reply and persists until successful send", () => {
