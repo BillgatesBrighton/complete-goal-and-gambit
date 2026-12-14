@@ -39,7 +39,8 @@ let lastBlackClockLabel = null;
 let illegalSquares = new Set();
 let illegalFeedbackTimer = null;
 let pendingPromotion = null;
-let queuedPremove = null;
+const MAX_QUEUED_PREMOVES = 7;
+let queuedPremoves = [];
 let nativeLegalMoveCache = null;
 let cancelPending = false;
 let resignPending = false;
@@ -416,7 +417,14 @@ function remaining(color){
   if(state&&realtimeMatchReady&&state.activeColor===color&&state.status==="active"&&!state.connectionPaused) ms-=monotonicNow()-localClockAt;
   return Math.max(0,ms);
 }
-function currentBoard(){return parseFen(state&&state.fen || "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1")}
+function currentBoard(){
+  const fallback="rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQkbnr w KQkq - 0 1";
+  if(state&&queuedPremoves.length&&state.status==="active"&&!state.connectionPaused&&state.activeColor!==playerColor){
+    const projection=projectedPremovePosition();
+    if(projection)return parseFen(projection.fen());
+  }
+  return parseFen(state&&state.fen||fallback);
+}
 
 function setInfo(){
   const timeControl=state?.timeControl||config.timeControl||"";
@@ -502,7 +510,7 @@ function renderBoard(){
       const target=targets.get(name);
       const classes=["square",(r+c)%2===0?"light":"dark"];
       if(selectedSquare===name)classes.push("selected");
-      if(queuedPremove&&(queuedPremove.from===name||queuedPremove.to===name))classes.push("premove-selected");
+      if(queuedPremoves.some(move=>move.from===name||move.to===name))classes.push("premove-selected");
       if(illegalSquares.has(name))classes.push("illegal-move");
       if(state?.lastMove&&(state.lastMove.from===name||state.lastMove.to===name))classes.push("last-move");
       if(target)classes.push(target.premove?"premove-destination":target.capture?"possible-capture":"possible-move");
@@ -586,15 +594,45 @@ function currentRulesPosition(){
   }
   catch(_){return null}
 }
+function projectedPremovePosition(){
+  if(!state||!state.fen)return null;
+  try{
+    const fields=state.fen.trim().split(/\s+/);
+    fields[1]=playerColor;
+    let chess=new Chess(fields.join(" "));
+    for(let index=0;index<queuedPremoves.length;index++){
+      const move=queuedPremoves[index];
+      if(chess.turn()!==playerColor)return null;
+      const legal=chess.moves({square:move.from,verbose:true}).some(candidate=>
+        candidate.to===move.to&&(candidate.promotion||null)===(move.promotion||null));
+      if(!legal)return null;
+      const made=chess.move({from:move.from,to:move.to,...(move.promotion?{promotion:move.promotion}:{})});
+      if(!made)return null;
+      if(chess.isGameOver()){
+        if(index<queuedPremoves.length-1)return null;
+        return chess;
+      }
+      const nextFields=chess.fen().split(/\s+/);
+      nextFields[1]=playerColor;
+      chess=new Chess(nextFields.join(" "));
+    }
+    return chess;
+  }catch(_){return null}
+}
 function invalidateRulesPosition(){
   cachedRulesPosition=null;cachedRulesPositionKey=null;
 }
 function selectPiece(sq){
   const actual=currentRulesPosition();
   const premoving=!!state&&state.activeColor!==playerColor;
-  let chess=actual;
-  if(premoving&&state.fen){
-    try{const fields=state.fen.trim().split(/\s+/);fields[1]=playerColor;chess=new Chess(fields.join(" "))}catch(_){chess=null}
+  if(premoving&&queuedPremoves.length>=MAX_QUEUED_PREMOVES){
+    setStatus("You have queued all 7 moves in this sequence. Cancel them or wait for your opponent’s move.","waiting");
+    return;
+  }
+  const chess=premoving?projectedPremovePosition():actual;
+  if(premoving&&queuedPremoves.length&&!chess){
+    setStatus("The queued sequence cannot be projected from this position. Cancel it or wait for the next confirmed move.","waiting");
+    return;
   }
   if(!chess){setStatus("The current board could not be validated. Refresh the match before moving.","waiting");return}
   if(!premoving&&chess.turn()!==state.activeColor){setStatus("The board is syncing. Wait for the current position to load.","waiting");if(!offlineMode)loadMatch();return}
@@ -642,20 +680,53 @@ function boardCanQueuePremove(){
     !moveSyncQueues.has(Number(matchId))&&pendingMovePersistence===0;
 }
 function clearPremove(message){
-  if(!queuedPremove)return;
-  queuedPremove=null;
-  if(cancelPremoveButton){cancelPremoveButton.hidden=true;cancelPremoveButton.classList.add("hidden")}
+  if(!queuedPremoves.length)return false;
+  queuedPremoves=[];
+  updatePremoveControls();
   renderBoard();
   if(message)setStatus(message,"waiting");
+  return true;
+}
+function updatePremoveControls(){
+  if(!cancelPremoveButton)return;
+  const count=queuedPremoves.length;
+  const visible=count>0;
+  cancelPremoveButton.hidden=!visible;
+  cancelPremoveButton.classList.toggle("hidden",!visible);
+  cancelPremoveButton.textContent=visible?"Cancel Premove Sequence ("+count+"/"+MAX_QUEUED_PREMOVES+")":"Cancel Premove Sequence";
+  cancelPremoveButton.setAttribute("aria-label",visible
+    ?"Cancel all "+count+" queued premoves in sequence"
+    :"Cancel premove sequence");
 }
 function queuePremove(from,to,promotion){
   if(!boardCanQueuePremove())return false;
-  queuedPremove={from,to,promotion:promotion||null,queuedFen:state&&state.fen||""};
+  if(queuedPremoves.length>=MAX_QUEUED_PREMOVES){
+    selectedSquare=null;legalTargets=[];renderBoard();
+    setStatus("You can queue up to 7 moves in your premove sequence.","waiting");
+    return false;
+  }
+  const move={from,to,promotion:promotion||null,queuedFen:queuedPremoves[0]?.queuedFen||state&&state.fen||""};
+  const projection=projectedPremovePosition();
+  if(!projection||projection.turn()!==playerColor||!projection.moves({square:from,verbose:true}).some(candidate=>
+    candidate.to===to&&(candidate.promotion||null)===(move.promotion||null))){
+    selectedSquare=null;legalTargets=[];renderBoard();
+    setStatus("That move no longer fits the projected premove sequence.","waiting");
+    return false;
+  }
+  queuedPremoves.push(move);
   selectedSquare=null;legalTargets=[];
-  if(cancelPremoveButton){cancelPremoveButton.hidden=false;cancelPremoveButton.classList.remove("hidden")}
+  updatePremoveControls();
   renderBoard();
-  setStatus("Premove queued. It will be checked against the opponent’s confirmed move; tap Cancel Premove to remove it.","ready");
+  const moveList=queuedPremoves.map((candidate,index)=>(index+1)+". "+candidate.from.toUpperCase()+"→"+candidate.to.toUpperCase()+
+    (candidate.promotion?"="+candidate.promotion.toUpperCase():"")).join("  ");
+  setStatus("Premove sequence ("+queuedPremoves.length+"/7): "+moveList+". The next move waits for the opponent’s reply; each move is rechecked against the confirmed board.","ready");
   return true;
+}
+function firstLegalPremove(move){
+  const chess=currentRulesPosition();
+  if(!chess||chess.turn()!==playerColor)return false;
+  return chess.moves({square:move.from,verbose:true}).some(candidate=>
+    candidate.to===move.to&&(candidate.promotion||null)===(move.promotion||null));
 }
 function squareFromTarget(target){
   let element=target;
@@ -678,7 +749,8 @@ function handleBoardPointerDown(event){
   if(!boardCanSelect()||pendingPromotion||event.isPrimary===false||(event.button!=null&&event.button!==0))return;
   const square=squareFromTarget(event.target);
   if(!square)return;
-  const piece=currentRulesPosition()?.get(square.dataset.square);
+  const premoving=!!state&&state.activeColor!==playerColor;
+  const piece=(premoving?projectedPremovePosition():currentRulesPosition())?.get(square.dataset.square);
   const movableColor=playerColor;
   if(!piece||piece.color!==movableColor)return;
   dragState={pointerId:event.pointerId,from:square.dataset.square,x:Number(event.clientX)||0,y:Number(event.clientY)||0,dragging:false,glyph:null};
@@ -1008,8 +1080,8 @@ function applyState(m){
        (currentPly<cachedPly&&cachedPly!==currentPly+1))nativeLegalMoveCache=null;
   }
   if(m.connectionPaused||m.status!=="active"||offlineMode||offlineConflict){
-    queuedPremove=null;
-    if(cancelPremoveButton){cancelPremoveButton.hidden=true;cancelPremoveButton.classList.add("hidden")}
+    queuedPremoves=[];
+    updatePremoveControls();
   }
   if(m.playerColor&&(!orientationSet||previousPlayerColor!==m.playerColor)){boardFlipped=m.playerColor==="b";orientationSet=true;positionPlayerBars()} localWhiteMs=Number(m.whiteTimeMs||0);localBlackMs=Number(m.blackTimeMs||0);localClockAt=monotonicNow();
   const check=m.checkSquare?" · CHECK":"";
@@ -1039,17 +1111,28 @@ function applyState(m){
   if(drawPanelElement)drawPanelElement.classList.toggle("hidden",!m.drawOfferUserId||Number(m.drawOfferUserId)===Number(getUserId()));
   persistServerSnapshot(m).catch(()=>setConnectionStatus("Match loaded, but local recovery storage is unavailable.","recovery"));
   scheduleMatchPolling();
-  const premove=queuedPremove&&m.status==="active"&&!m.connectionPaused&&m.activeColor===playerColor&&m.fen!==queuedPremove.queuedFen
-    ?{...queuedPremove}:null;
-  if(premove){
-    queuedPremove=null;
-    if(cancelPremoveButton){cancelPremoveButton.hidden=true;cancelPremoveButton.classList.add("hidden")}
+  const head=queuedPremoves[0];
+  const shouldPlayNext=head&&realtimeMatchReady&&!offlineMode&&!offlineConflict&&navigator.onLine!==false&&
+    m.status==="active"&&!m.connectionPaused&&m.activeColor===playerColor&&m.fen!==head.queuedFen;
+  if(shouldPlayNext){
+    queuedPremoves.shift();
+    const premove=head;
+    for(const queued of queuedPremoves)queued.queuedFen=m.fen;
+    updatePremoveControls();
     renderBoard();
-    setStatus("Your premove is being submitted from the confirmed position…","waiting");
+    if(!firstLegalPremove(premove)){
+      clearPremove("The next move in your premove sequence is no longer legal after the opponent’s reply. The remaining sequence was cleared.");
+      if(!queuedPremoves.length)setStatus("The next move in your premove sequence is no longer legal after the opponent’s reply. The remaining sequence was cleared.","waiting");
+      return;
+    }
+    setStatus("Next queued premove is being checked and submitted from the confirmed position…","waiting");
     Promise.resolve().then(()=>sendMove(premove.from,premove.to,premove.promotion)).then(accepted=>{
-      if(!accepted&&Number(matchId)===Number(m.matchId)&&state&&state.status==="active"&&state.activeColor===playerColor)
-        setStatus("Premove cancelled because it is no longer legal after the opponent’s move.","waiting");
-    });
+      if(!accepted){
+        clearPremove();
+        if(Number(matchId)===Number(m.matchId)&&state&&state.status==="active"&&state.activeColor===playerColor)
+          setStatus("Premove sequence stopped because the queued move was not accepted.","waiting");
+      }
+    }).catch(()=>clearPremove());
   }
 }
 function getUserId(){
@@ -1316,8 +1399,8 @@ function setMatchId(value){
   if(pollTimer){clearTimeout(pollTimer);pollTimer=null}
   cleanupSocket();
   clearIllegalFeedback();cancelPromotion();
-  queuedPremove=null;
-  if(cancelPremoveButton){cancelPremoveButton.hidden=true;cancelPremoveButton.classList.add("hidden")}
+  queuedPremoves=[];
+  updatePremoveControls();
   matchId=next;state=null;selectedSquare=null;legalTargets=[];nativeLegalMoveCache=null;
   realtimeMatchReady=false;
   offlineMode=false;offlineConflict=false;
@@ -1514,7 +1597,7 @@ async function markTournamentReady(){
 if(flipButton)flipButton.addEventListener("click",()=>{boardFlipped=!boardFlipped;renderBoard()});
 if(cancelSearchButton)cancelSearchButton.addEventListener("click",cancelSearch);
 if(tournamentReadyButton)tournamentReadyButton.addEventListener("click",markTournamentReady);
-if(cancelPremoveButton)cancelPremoveButton.addEventListener("click",()=>clearPremove("Premove cancelled."));
+if(cancelPremoveButton)cancelPremoveButton.addEventListener("click",()=>clearPremove("Premove sequence cancelled."));
 if(resignButton)resignButton.addEventListener("click",resign);
 if(drawButton)drawButton.addEventListener("click",offerDraw);
 if(acceptDrawButton)acceptDrawButton.addEventListener("click",()=>respondDraw(true));

@@ -1120,7 +1120,7 @@ test("premove is queued provisionally and submitted only after the opponent move
     assert.equal(posts, 0, "queueing a premove never changes or submits official state");
     assert.equal(harness.board.getState().fen, onBlackTurn.fen);
     assert.equal(harness.elements.get("cancelPremoveButton").hidden, false);
-    assert.match(harness.elements.get("gameStatus").textContent, /premove queued/i);
+    assert.match(harness.elements.get("gameStatus").textContent, /premove sequence \(1\/7\)/i);
 
     const premoveReceivedAt = performance.now();
     harness.board.getSocket().trigger("chess:move", {
@@ -1141,6 +1141,93 @@ test("premove is queued provisionally and submitted only after the opponent move
 });
 
 test("the board renderer references local scalable SVG artwork for all twelve pieces", () => {
+test("a player queues and plays premoves in sequence, one after each opponent reply", async () => {
+    const start = "k3r3/8/8/8/4P3/8/P7/7K b - - 0 1";
+    const match = { ...browserMatch(1), fen: start, pgn: "", activeColor: "b" };
+    const official = new BrowserChess(start);
+    assert.ok(official.move({ from: "a8", to: "b8" }), "the opponent's first reply should be legal");
+    const afterFirstOpponent = { ...match, fen: official.fen(), pgn: official.pgn(), activeColor: "w" };
+    assert.ok(official.move({ from: "e4", to: "e5" }), "the first queued move should be legal");
+    const afterFirstOwnMove = { ...match, fen: official.fen(), pgn: official.pgn(), activeColor: "b" };
+    assert.ok(official.move({ from: "b8", to: "a8" }), "the opponent's second reply should be legal");
+    const afterSecondOpponent = { ...match, fen: official.fen(), pgn: official.pgn(), activeColor: "w" };
+    assert.ok(official.move({ from: "e5", to: "e6" }), "the second queued move should be legal");
+    const afterSecondOwnMove = { ...match, fen: official.fen(), pgn: official.pgn(), activeColor: "b" };
+    let posts = 0;
+    const submissions = [];
+    const harness = createBoardHarness(async (url, options = {}) => {
+        if (url.endsWith("/move") && options.method === "POST") {
+            posts++;
+            submissions.push(JSON.parse(options.body));
+            return responseFor({ success: true, match: posts === 1 ? afterFirstOwnMove : afterSecondOwnMove });
+        }
+        throw new Error("A premove sequence must not submit or fetch before an opponent reply: " + url);
+    }, { search: "" });
+    harness.board.setMatchId(1);
+    harness.board.applyState(match);
+    harness.board.setRealtimeMatchReady(true);
+
+    harness.board.clickSquare("e4");
+    assert.ok(harness.board.getLegalTargets().some(move => move.to === "e5"));
+    harness.board.clickSquare("e5");
+    const projectedSquares = harness.board.getBoardSquares();
+    let dragPrevented = false;
+    harness.board.handleBoardPointerDown({ target: projectedSquares.get("e5").element, pointerId: 11, isPrimary: true, button: 0, clientX: 10, clientY: 10 });
+    harness.board.handleBoardPointerMove({ target: harness.document.getElementById("chessBoard"), pointerId: 11, clientX: 40, clientY: 40, preventDefault() { dragPrevented = true; } });
+    assert.ok(harness.board.getLegalTargets().some(move => move.to === "e6"), "the moved pawn is selectable on the projected board after the first move");
+    harness.document.elementFromPoint = () => projectedSquares.get("e6").element;
+    harness.board.handleBoardPointerUp({ target: harness.document.getElementById("chessBoard"), pointerId: 11, clientX: 100, clientY: 100 });
+    assert.equal(dragPrevented, true, "the next projected move can be entered by dragging");
+    assert.equal(posts, 0, "queued moves do not change or submit official state");
+    assert.equal(harness.board.getState().fen, start);
+    assert.equal(harness.elements.get("cancelPremoveButton").textContent, "Cancel Premove Sequence (2/7)");
+    assert.match(harness.elements.get("gameStatus").textContent, /premove sequence.*2\/7/i);
+    assert.match(harness.board.getBoardSquares().get("e5").pieceImage.src, /wP\.svg$/, "the board previews the first queued move");
+
+    harness.board.applyState(afterFirstOpponent);
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(posts, 1, "only the first queued move plays after the first opponent reply");
+    assert.equal(submissions[0].from, "e4");
+    assert.equal(submissions[0].to, "e5");
+    assert.equal(submissions[0].expectedFen, afterFirstOpponent.fen);
+    assert.equal(harness.board.getState().fen, afterFirstOwnMove.fen);
+    assert.equal(harness.elements.get("cancelPremoveButton").textContent, "Cancel Premove Sequence (1/7)", "the later move stays queued");
+
+    harness.board.applyState(afterSecondOpponent);
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(posts, 2, "the next queued move waits for and follows the second opponent reply");
+    assert.equal(submissions[1].from, "e5");
+    assert.equal(submissions[1].to, "e6");
+    assert.equal(submissions[1].expectedFen, afterSecondOpponent.fen);
+    assert.equal(harness.board.getState().fen, afterSecondOwnMove.fen);
+    assert.equal(harness.elements.get("cancelPremoveButton").hidden, true);
+});
+
+test("a player can queue seven sequential premoves and repeated squares are allowed", async () => {
+    const start = "7k/8/8/8/8/8/P7/NK6 b - - 0 1";
+    const match = { ...browserMatch(1), fen: start, pgn: "", activeColor: "b" };
+    const harness = createBoardHarness(async () => {
+        throw new Error("Premove sequences do not make requests before the opponent moves.");
+    }, { search: "" });
+    harness.board.setMatchId(1);
+    harness.board.applyState(match);
+    for (let index = 0; index < 7; index++) {
+        const from = index % 2 === 0 ? "a1" : "b3";
+        const to = index % 2 === 0 ? "b3" : "a1";
+        harness.board.clickSquare(from);
+        assert.ok(harness.board.getLegalTargets().some(move => move.to === to), "sequence move " + (index + 1) + " is legal on the projected board");
+        harness.board.clickSquare(to);
+    }
+    assert.equal(harness.elements.get("cancelPremoveButton").textContent, "Cancel Premove Sequence (7/7)");
+    harness.board.clickSquare("b3");
+    assert.match(harness.elements.get("gameStatus").textContent, /all 7 moves in this sequence/i);
+    harness.elements.get("cancelPremoveButton").listeners.click();
+    assert.equal(harness.elements.get("cancelPremoveButton").hidden, true);
+    assert.equal(harness.elements.get("cancelPremoveButton").textContent, "Cancel Premove Sequence");
+});
+
     const harness = createBoardHarness(async () => { throw new Error("Piece rendering should not fetch"); }, { search: "" });
     harness.board.setMatchId(1);
     harness.board.applyState(browserMatch(1));
@@ -1153,19 +1240,22 @@ test("the board renderer references local scalable SVG artwork for all twelve pi
         assert.ok(fs.statSync(path.join(__dirname, "../../frontend/images/chess-pieces/fantasy/" + id + ".svg")).isFile(), id);
 });
 
-test("premove can be cancelled and an opponent capture that makes it illegal is discarded", async () => {
+test("premove sequence can be cancelled and stops when its next move becomes illegal", async () => {
     let posts = 0;
     const start = "4k1r1/8/8/8/8/8/4P3/4K1N1 b - - 0 1";
-    const match = { ...browserMatch(1), fen: start, activeColor: "b" };
+    const match = { ...browserMatch(1), fen: start, pgn: "", activeColor: "b" };
     const harness = createBoardHarness(async (url, options = {}) => {
         if (url.endsWith("/move") && options.method === "POST") posts++;
-        throw new Error("A stale premove must not be sent: " + url);
+        throw new Error("An illegal queued sequence must never be submitted: " + url);
     }, { search: "" });
     harness.board.setMatchId(1);
     harness.board.applyState(match);
     harness.board.clickSquare("g1");
     harness.board.clickSquare("f3");
-    assert.equal(harness.elements.get("cancelPremoveButton").hidden, false);
+    harness.board.clickSquare("e2");
+    assert.ok(harness.board.getLegalTargets().some(move => move.to === "e4"));
+    harness.board.clickSquare("e4");
+    assert.equal(harness.elements.get("cancelPremoveButton").textContent, "Cancel Premove Sequence (2/7)");
     harness.elements.get("cancelPremoveButton").listeners.click();
     assert.equal(harness.elements.get("cancelPremoveButton").hidden, true);
     assert.equal(harness.board.getState().fen, start);
@@ -1173,11 +1263,13 @@ test("premove can be cancelled and an opponent capture that makes it illegal is 
     harness.board.clickSquare("g1");
     harness.board.clickSquare("f3");
     const opponentCapture = new BrowserChess(start);
-    opponentCapture.move({ from: "g8", to: "g1" });
+    harness.board.clickSquare("e2");
+    harness.board.clickSquare("e4");
+    assert.ok(opponentCapture.move({ from: "g8", to: "g1" }));
     const afterCapture = { ...match, fen: opponentCapture.fen(), pgn: opponentCapture.pgn(), activeColor: "w" };
     harness.board.applyState(afterCapture);
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(posts, 0, "a premove whose source piece was captured is rejected locally");
+    assert.equal(posts, 0, "an illegal first move stops the entire sequence; later moves are not skipped to");
     assert.equal(harness.elements.get("cancelPremoveButton").hidden, true);
     assert.match(harness.elements.get("gameStatus").textContent, /no longer legal/i);
 });
